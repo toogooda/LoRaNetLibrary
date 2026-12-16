@@ -201,6 +201,9 @@ uint8_t SX126x::Receive(uint8_t *pData, uint16_t len)
   {
     //ClearIrqStatus(SX126X_IRQ_RX_DONE);
     ClearIrqStatus(SX126X_IRQ_ALL);
+    if (irqRegs & (SX126X_IRQ_CRC_ERR | SX126X_IRQ_HEADER_ERR)) {
+      return 0;
+    }
     rxLen = ReadBuffer(pData, len);
   }
   
@@ -702,7 +705,7 @@ void SX126x::WaitForIdle(unsigned long timeout)
 
 
 
-uint8_t SX126x::ReadBuffer(uint8_t *rxData, uint8_t maxLen)
+uint8_t SX126x::ReadBuffer(uint8_t *rxData, uint16_t maxLen)
 {
   uint8_t offset = 0;
   uint8_t payloadLength = 0;
@@ -982,11 +985,19 @@ LoraMsg::LoraMsg(const uint8_t* toAddress, const uint8_t* fromAddress) {
 
 // Constructor for receiving an already encrypted message
 LoraMsg::LoraMsg(const uint8_t* encryptedMessage, byte sizeOfMsg) {
-  for (int i = 0; i < sizeOfMsg; i++) {
+  memset(message, 0, MAX_MSG_SIZE);
+  memset(this->toAddress, 0, sizeof(this->toAddress));
+  if (encryptedMessage == nullptr) {
+    currentIndex = 0;
+    return;
+  }
+  int copyLen = (sizeOfMsg > MAX_MSG_SIZE) ? MAX_MSG_SIZE : sizeOfMsg;
+  for (int i = 0; i < copyLen; i++) {
     message[i] = encryptedMessage[i];
   }
-  currentIndex = sizeOfMsg;
-  memcpy(this->toAddress, encryptedMessage, 6);  // Extract toAddress for decryption
+  currentIndex = copyLen;
+  int addrLen = (copyLen < 6) ? copyLen : 6;
+  memcpy(this->toAddress, encryptedMessage, addrLen);  // Extract toAddress for decryption
 
   /* Debug output to check currentIndex and message content
   Serial.print("Encrypted message received. Current index set to: ");
@@ -1028,10 +1039,14 @@ uint8_t* LoraMsg::getMessage() {
 
 // Get a PortValue at a specific index
 PortValue LoraMsg::getPortValue(int index) {
-  PortValue portValue;
+  PortValue portValue = { { 0, 0 }, 0 };
+  if (index < 0) {
+    return portValue;
+  }
+  int limit = (currentIndex > MAX_MSG_SIZE) ? MAX_MSG_SIZE : currentIndex;
   int startIndex = 12 + index * 4;      // Start after addresses (12 bytes total)
   //Serial.printf("\nGetPortValue index:%d location:%d currentIndex:%d\n",index,startIndex,currentIndex);
-  if (startIndex + 3 < currentIndex) {  // Exclude the end marker #####removed -4 as initially there is no marker
+  if (startIndex + 3 < limit) {  // Exclude the end marker #####removed -4 as initially there is no marker
     portValue.type[0] = message[startIndex];
     portValue.type[1] = message[startIndex + 1];
     portValue.value = (message[startIndex + 2] << 8) | message[startIndex + 3];
@@ -1042,7 +1057,8 @@ PortValue LoraMsg::getPortValue(int index) {
 // Get the number of PortValues in the message
 uint8_t LoraMsg::numberOfPortValues() {
   int count = 0;
-  for (int i = 12; i < currentIndex; i += 4) {  // Exclude the end marker
+  int limit = (currentIndex > MAX_MSG_SIZE) ? MAX_MSG_SIZE : currentIndex;
+  for (int i = 12; i + 3 < limit; i += 4) {  // Exclude the end marker
     count++;
   }
   return count;
@@ -1063,24 +1079,32 @@ void LoraMsg::addAddress(const uint8_t* address) {
 
 // Encrypt the message starting from the fromAddress (6th byte)
 void LoraMsg::encryptMessage() {
+  if (currentIndex < 12) {
+    return;
+  }
+  int limit = (currentIndex > MAX_MSG_SIZE) ? MAX_MSG_SIZE : currentIndex;
   uint16_t messageID = getMessageID();
   // Encrypt fromAddress and beyond
   for (int i = 6; i < 12; i++) {
     message[i] = message[i] + toAddress[(i - 6) % 6] + (messageID & 0xFF);
   }
-  for (int i = 16; i < currentIndex; i++) {  // Exclude the end marker
+  for (int i = 16; i < limit; i++) {  // Exclude the end marker
     message[i] = message[i] + toAddress[(i - 6) % 6] + (messageID & 0xFF);
   }
 }
 
 // Decrypt the message starting from the fromAddress (6th byte)
 void LoraMsg::decryptMessage() {
+  if (currentIndex < 12) {
+    return;
+  }
+  int limit = (currentIndex > MAX_MSG_SIZE) ? MAX_MSG_SIZE : currentIndex;
   uint16_t messageID = getMessageID();
   // Decrypt fromAddress and beyond
   for (int i = 6; i < 12; i++) {
     message[i] = message[i] - toAddress[(i - 6) % 6] - (messageID & 0xFF);
   }
-  for (int i = 16; i < currentIndex; i++) {  // Exclude the end marker
+  for (int i = 16; i < limit; i++) {  // Exclude the end marker
     message[i] = message[i] - toAddress[(i - 6) % 6] - (messageID & 0xFF);
   }
 }
