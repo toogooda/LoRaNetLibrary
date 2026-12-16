@@ -470,7 +470,7 @@ class SX126x {
     void     GetRxBufferStatus(uint8_t *payloadLength, uint8_t *rxStartBufferPointer);
     void     Wakeup(void);
     void     WaitForIdle(unsigned long timeout = 5000);
-    uint8_t  ReadBuffer(uint8_t *rxData, uint8_t maxLen);
+    uint8_t  ReadBuffer(uint8_t *rxData, uint16_t maxLen);
     void     WriteBuffer(uint8_t *txData, uint8_t txDataLen);
     void     WriteRegister(uint16_t reg, uint8_t* data, uint8_t numBytes, bool waitForBusy = true);
     void     ReadRegister(uint16_t reg, uint8_t* data, uint8_t numBytes, bool waitForBusy = true);
@@ -487,8 +487,10 @@ extern SX126x lora;
 
 // Verbatim Original LoraMsg Class from Gateway & Nodes
 class LoraMsg {
-private:
+public:
   static const int MAX_MSG_SIZE = 128;
+
+private:
   uint8_t message[MAX_MSG_SIZE] = { 0 };
   int currentIndex;
   static uint16_t messageCounter;
